@@ -122,11 +122,48 @@ qsub submit_snakemake.sh                   # SGE cluster (Hoffman2 example)
 
 Outputs, per library: `00_cellsnp/` (pileup), `02_varcon/` (counts), `03_per_method/` (per-method tables) and `logs/`.
 
-# Original implementation
+# Fast version (`varcon_fast.py`) and the original implementation
 
-`01_con_counts_multithread.py`, `02_get_con_indices.py` and `03_count_varcon*.py` are the original step-by-step
-implementation. `varcon_fast.py` produces identical counts in a single vectorised pass (a 10x Multiome library takes a few
-minutes, mostly reading the VCF) and is what the tutorial and workflow use.
+The original implementation runs in three steps, each writing intermediate files:
+
+| step | script | output |
+|---|---|---|
+| 01 | `01_con_counts_multithread.py` | one consistent-count matrix per donor (SNPs × cells) |
+| 02 | `02_get_con_indices.py` | per cell and donor, the indices of C1/C2/I1/I2 SNPs (pickled dictionaries) |
+| 03 | `03_count_varcon.py` / `03_count_varcon_multithread.py` | `{c1,c2,i1,i2}_df_{cov}.csv`, one coverage threshold per run |
+
+`varcon_fast.py` replaces all three with one pass over the pileup and writes the same `{c1,c2,i1,i2}_df_{cov}.csv` files for
+several coverage thresholds at once. Instead of looping over cells and donors, it works on the nonzero pileup entries
+(cell × SNP pairs with reads) as arrays: it computes each donor's consistent and inconsistent counts per entry, counts how
+many donors each entry is consistent or inconsistent with, assigns each entry and donor to a category, and sums per cell with
+`numpy.bincount`. No intermediate matrices or pickles are written, and memory grows with the number of pileup entries rather
+than cells × SNPs × donors.
+
+**Same results.** The rules are those of steps 01–03 (genotype strings parsed the same way, the same SNP matching between
+cellsnp-lite and the VCF, SNPs kept when the experiment-wide depth exceeds each threshold). On a 10x Multiome library
+(9,477 cells, 4 donors) all 12 output tables (4 categories × 3 thresholds) are identical to steps 01–03.
+
+**Speed.** A 10x Multiome library takes a few minutes, most of it reading the genotype VCF (steps 01–03 loop over cells and
+donors and are much slower). When many libraries share one VCF, load it once from Python:
+
+```python
+import varcon_fast
+geno = varcon_fast.load_genotypes('genotypes.vcf.gz', ['donorA', 'donorB', 'donorC', 'donorD'])
+counts = varcon_fast.count('cellsnp_out', geno, covs=(0, 10, 20))   # {(category, cov): DataFrame cells x donors}
+```
+
+**Options.**
+
+```
+python varcon_fast.py -c CELLSNP_DIR -i GENOTYPES_VCF -d DONORS_TXT -o OUTDIR [--covs 0,10,20]
+  -c   cellsnp-lite output directory (cellSNP.base.vcf[.gz], cellSNP.samples.tsv, cellSNP.tag.{AD,DP}.mtx[.gz])
+  -i   VCF with a GT field for every multiplexed donor
+  -d   text file, one donor ID per line (as in the VCF header)
+  -o   output directory
+  --covs   comma-separated experiment-wide SNP depth thresholds (SNPs kept if depth > threshold); default 0,10,20
+```
+
+The original scripts are kept for reference; the tutorial and the Snakemake workflow use `varcon_fast.py`.
 
 # Acknowledgements
 

@@ -1,0 +1,11 @@
+# Snakemake
+.snakemake/
+var_con_output/
+logs/
+
+# tutorial outputs
+example/toy/
+
+# Python
+__pycache__/
+*.pyc
